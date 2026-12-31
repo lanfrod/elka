@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b1226">
+<title>Новогоднее чудо 🎄</title>
+<style>
+  html, body { margin:0; padding:0; height:100%; background:#0b1226; overflow:hidden;
+               -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
+  #c { position:fixed; inset:0; display:block; cursor:pointer; }
+  #hint { position:fixed; left:0; right:0; bottom:14px; text-align:center;
+          font:12px/1.5 "Courier New", monospace; color:rgba(255,255,255,.55);
+          letter-spacing:.14em; pointer-events:none;
+          animation:hintOut .8s 9s forwards; }
+  @keyframes hintOut { to { opacity:0; } }
+  #snd { position:fixed; top:10px; right:10px; width:44px; height:44px; border:0; border-radius:10px;
+         background:rgba(255,255,255,.08); color:rgba(255,255,255,.8);
+         font:20px/44px "Courier New", monospace; text-align:center; cursor:pointer; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<button id="snd" title="музыка вкл/выкл">♪</button>
+<div id="hint">коснись экрана — будет магия ♥</div>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script>
+(function () {
+"use strict";
+
+/* ============ НАСТРОЙКИ — поменяй под себя ============ */
+var CONFIG = {
+  phrase : "С НОВЫМ ГОДОМ, ЛЮБИМАЯ!",   /* главная фраза */
+  sub    : "ты — моё самое тёплое чудо", /* строка ниже фразы */
+  from   : "навсегда твой",             /* подпись */
+  year   : "2027"                       /* год */
+};
+/* ====================================================== */
+
+/* Если открыто как Telegram Web App — раскрыть на весь экран */
+try {
+  if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.expand) {
+    window.Telegram.WebApp.expand();
+  }
+} catch (e) {}
+
+var cv = document.getElementById("c");
+var ctx = cv.getContext("2d");
+var sndBtn = document.getElementById("snd");
+
+var W = 0, H = 0, DPR = 1;
+var TREE_ROWS = 12;                 /* рядов у ёлки */
+var cell = 10, cx = 0, treeTop = 0, groundY = 0;
+var stars = [], snow = [], hearts = [], groundH = [];
+var lights = [], lightRows = [];
+
+function RNG(seed) {
+  var s = seed % 2147483647;
+  if (s <= 0) { s += 2147483646; }
+  return function () { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+}
+
+function buildScene() {
+  cell = Math.max(5, Math.min(W * 0.9 / 25, H * 0.5 / (TREE_ROWS + 6)));
+  cx = W / 2;
+  treeTop = Math.max(16, H * 0.05) + 2 * cell;   /* два ряда под звезду */
+  groundY = treeTop + (TREE_ROWS + 2) * cell + cell;
+
+  var r = RNG(20271231);
+  stars = [];
+  var i;
+  for (i = 0; i < 110; i++) {
+    stars.push({ x: r() * W, y: r() * groundY * 0.85, p: r() * 6.28, s: r() < 0.18 ? 2 : 1 });
+  }
+  groundH = [];
+  var cols = Math.ceil(W / cell) + 1;
+  for (var g = 0; g < cols; g++) { groundH.push(1 + Math.floor(r() * 3)); }
+
+  snow = [];
+  for (var s = 0; s < 70; s++) { snow.push(newFlake(true)); }
+  hearts = [];
+
+  /* разметка ёлки: ширины рядов и позиции огоньков (две диагональные гирлянды) */
+  lights = [];
+  lightRows = [];
+  for (var row = 0; row < TREE_ROWS; row++) {
+    var w = 2 * row + 3;
+    lightRows.push(w);
+    for (var k = 1; k < w - 1; k++) {
+      if ((row + k) % 5 === 2 || (row - k + 50) % 5 === 3) {
+        lights.push({ row: row, i: k, phase: row * 0.35 + k * 0.21 });
+      }
+    }
+  }
+}
+
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  cv.width = Math.round(W * DPR);
+  cv.height = Math.round(H * DPR);
+  cv.style.width = W + "px";
+  cv.style.height = H + "px";
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  buildScene();
+}
+window.addEventListener("resize", resize);
+resize();
+
+/* ---------- частицы ---------- */
+var HCOL = ["#ff5d8f", "#ff8fab", "#ff477e", "#ff7aa2", "#ffb3c6"];
+
+function newFlake(anywhere) {
+  return {
+    x: Math.random() * W,
+    y: anywhere ? Math.random() * H : -6,
+    v: 14 + Math.random() * 26,
+    ph: Math.random() * 6.28,
+    sp: 6 + Math.random() * 14,
+    s: Math.random() < 0.25 ? 3 : 2
+  };
+}
+
+function spawnHeart(x, y, burst) {
+  hearts.push({
+    x: x, y: y,
+    vy: 26 + Math.random() * 30,
+    vx: burst ? (Math.random() - 0.5) * 140 : 0,
+    ph: Math.random() * 6.28,
+    sp: 4 + Math.random() * 8,
+    k: 2 + Math.random() * 1.6,
+    c: HCOL[(Math.random() * HCOL.length) | 0],
+    life: 0,
+    max: burst ? 3.2 + Math.random() * 1.5 : 7 + Math.random() * 4
+  });
+}
+
+/* ---------- пиксельная графика ---------- */
+var HEART = ["0110110", "1111111", "1111111", "0111110", "0011100", "0001000"];
+
+function drawHeart(x, y, k, color, a) {
+  ctx.globalAlpha = a;
+  ctx.fillStyle = color;
+  for (var r = 0; r < HEART.length; r++) {
+    for (var q = 0; q < 7; q++) {
+      if (HEART[r].charAt(q) === "1") {
+        ctx.fillRect(x + (q - 3.5) * k, y + (r - 3) * k, k, k);
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+var STAR = ["00100", "01110", "11111", "01110", "00100"];
+
+function drawStar(x, y, k, a) {
+  ctx.globalAlpha = a;
+  ctx.fillStyle = "#ffd75e";
+  for (var r = 0; r < 5; r++) {
+    for (var q = 0; q < 5; q++) {
+      if (STAR[r].charAt(q) === "1") {
+        ctx.fillRect(x + (q - 2) * k, y + (r - 2) * k, k, k);
+      }
+    }
+  }
+  ctx.fillStyle = "#fff7cf";
+  ctx.fillRect(x - k * 0.5, y - k * 0.5, k, k);
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- текст: крупный чёткий векторный шрифт ---------- */
+var TSTACK = "'Courier New', 'Roboto Mono', Menlo, Consolas, monospace";
+
+function fontPx(px) {
+  ctx.font = "bold " + px + "px " + TSTACK;
+}
+
+/* подгоняет размер к ширине, возвращает фактический размер и ширину строки */
+function fitFont(text, px, maxW) {
+  fontPx(px);
+  var w = ctx.measureText(text).width;
+  if (w > maxW && w > 0) {
+    px = Math.max(11, Math.floor(px * maxW / w));
+    fontPx(px);
+    w = ctx.measureText(text).width;
+  }
+  return { px: px, w: w };
+}
+
+/* строка по центру: тёмная тень для контраста + основной цвет */
+function label(text, y, px, maxW, color, alpha) {
+  var f = fitFont(text, px, maxW);
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "rgba(4,6,16,0.9)";
+  ctx.fillText(text, cx + 2, y + 2);
+  if (alpha !== undefined) { ctx.globalAlpha = alpha; }
+  ctx.fillStyle = color;
+  ctx.fillText(text, cx, y);
+  ctx.restore();
+  return f;
+}
+
+/* скруглённый прямоугольник */
+function rr(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/* ---------- музыка (8-бит «Jingle Bells», стартует по тапу) ---------- */
+var BEAT = 0.34;
+var NF = { C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392.0 };
+var MELODY = [
+  [NF.E4, 1], [NF.E4, 1], [NF.E4, 2],
+  [NF.E4, 1], [NF.E4, 1], [NF.E4, 2],
+  [NF.E4, 1], [NF.G4, 1], [NF.C4, 1], [NF.D4, 1], [NF.E4, 4],
+  [NF.F4, 1], [NF.F4, 1], [NF.F4, 1], [NF.F4, 1],
+  [NF.F4, 1], [NF.E4, 1], [NF.E4, 2],
+  [NF.E4, 1], [NF.D4, 1], [NF.D4, 1], [NF.E4, 1], [NF.D4, 2], [NF.G4, 2]
+];
+var AC = null, master = null, musicOn = false, nextT = 0;
+
+function ensureAudio() {
+  if (!AC) {
+    var A = window.AudioContext || window.webkitAudioContext;
+    if (!A) { return; }
+    AC = new A();
+    master = AC.createGain();
+    master.gain.value = 1;
+    master.connect(AC.destination);
+    musicOn = true;
+    updSnd();
+    nextT = AC.currentTime + 0.2;
+    tickMusic();
+  } else if (AC.state === "suspended") {
+    AC.resume();
+  }
+}
+
+function tickMusic() {
+  if (!AC) { return; }
+  if (musicOn) {
+    while (nextT < AC.currentTime + 3) {
+      nextT = playMelody(nextT);
+    }
+  }
+  setTimeout(tickMusic, 900);
+}
+
+function playMelody(t0) {
+  var t = t0;
+  for (var i = 0; i < MELODY.length; i++) {
+    blip(MELODY[i][0], t, MELODY[i][1] * BEAT * 0.9);
+    t += MELODY[i][1] * BEAT;
+  }
+  return t + BEAT * 2;
+}
+
+function blip(f, when, dur) {
+  var o = AC.createOscillator();
+  var g = AC.createGain();
+  o.type = "square";
+  o.frequency.value = f;
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.exponentialRampToValueAtTime(0.05, when + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+  o.connect(g);
+  g.connect(master);
+  o.start(when);
+  o.stop(when + dur + 0.05);
+}
+
+function updSnd() {
+  sndBtn.textContent = "♪";
+  sndBtn.style.opacity = musicOn ? 1 : 0.45;
+  sndBtn.style.background = musicOn ? "rgba(255,215,94,.25)" : "rgba(255,255,255,.08)";
+}
+
+sndBtn.addEventListener("click", function (ev) {
+  ev.stopPropagation();
+  if (!AC) { ensureAudio(); return; }
+  musicOn = !musicOn;
+  if (musicOn) { nextT = Math.max(nextT, AC.currentTime + 0.1); }
+  updSnd();
+});
+
+/* ---------- отрисовка ---------- */
+var PAL = ["#ff5252", "#ffd166", "#7dffb3", "#6ec6ff", "#ff8fd8", "#fff3b0"];
+
+/* северное сияние: мерцающие полупрозрачные столбы в небе */
+function drawAurora(t) {
+  var base = Math.max(H * 0.16, treeTop * 1.7);
+  var step = Math.max(8, cell * 1.6);
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  for (var x = 0; x < W + step; x += step) {
+    var n1 = Math.sin(x * 0.011 + t * 0.30);
+    var n2 = Math.sin(x * 0.023 - t * 0.21);
+    var n3 = Math.sin(x * 0.005 + t * 0.12 + 2.1);
+    var h = base * (0.55 + 0.22 * n1 + 0.10 * n2 + 0.13 * n3);
+    if (h < 24) { h = 24; }
+    var top = base - h;
+    var a = 0.05 + 0.03 * ((Math.sin(x * 0.02 + t * 0.4) + Math.sin(x * 0.043 - t * 0.6)) * 0.5);
+    if (a < 0.02) { a = 0.02; }
+    var g = ctx.createLinearGradient(0, top, 0, base);
+    g.addColorStop(0, "rgba(150,255,190,0)");
+    g.addColorStop(0.25, "rgba(140,255,190," + (a * 2.2) + ")");
+    g.addColorStop(0.6, "rgba(90,225,255," + (a * 1.2) + ")");
+    g.addColorStop(1, "rgba(160,140,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(x, top, step + 1, h);
+  }
+  ctx.restore();
+}
+
+function drawBg(t) {
+  var g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#0b1226");
+  g.addColorStop(0.55, "#101a3a");
+  g.addColorStop(1, "#1a1030");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  drawAurora(t);
+
+  for (var i = 0; i < stars.length; i++) {
+    var st = stars[i];
+    var a = 0.35 + 0.65 * Math.abs(Math.sin(t * 1.4 + st.p));
+    ctx.globalAlpha = a * (0.4 + 0.6 * (st.y / (groundY || 1)));
+    ctx.fillStyle = "#cdd8ff";
+    ctx.fillRect(st.x, st.y, st.s, st.s);
+  }
+  ctx.globalAlpha = 1;
+
+  var treeH = groundY - treeTop;
+  var rg = ctx.createRadialGradient(cx, treeTop + treeH * 0.35, 10,
+                                     cx, treeTop + treeH * 0.35, Math.max(W, treeH) * 0.75);
+  rg.addColorStop(0, "rgba(124,101,255,0.16)");
+  rg.addColorStop(1, "rgba(124,101,255,0)");
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function drawGround() {
+  /* сугробы: невысокие бугры на линии земли, ниже — тёмный фон */
+  for (var g = 0; g < groundH.length; g++) {
+    var h = groundH[g];
+    var x = g * cell;
+    var w = cell + 1;
+    var driftH = h * cell * 0.6;
+    var y = groundY - driftH;
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = "#dce9f7";
+    ctx.fillRect(x, y, w, driftH + cell);
+    ctx.fillStyle = "#f2f8ff";
+    ctx.fillRect(x, y, w, 2);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function gift(xc, gy, wCells, hCells, box, ribbon) {
+  var wpx = wCells * cell;
+  var hpx = hCells * cell;
+  var x = xc - wpx / 2;
+  var y = gy - hpx;
+  ctx.fillStyle = box;
+  ctx.fillRect(x, y, wpx, hpx);
+  ctx.fillStyle = "rgba(0,0,0,0.28)";
+  ctx.fillRect(x, y + hpx - cell, wpx, cell);
+  ctx.fillStyle = ribbon;
+  ctx.fillRect(x + Math.floor(wCells / 2) * cell, y, cell, hpx);
+  ctx.fillRect(x, y + cell, wpx, cell);
+  ctx.fillRect(x + (wCells - 3) * cell, y - cell, cell, cell);
+  ctx.fillRect(x + (wCells - 1) * cell, y - cell, cell, cell);
+}
+
+/* лёгкое покачивание: чем выше ряд, тем сильнее смещается */
+function swayX(row, t) {
+  var k = (row + 2) / (TREE_ROWS + 4);
+  return Math.sin(t * 1.15 + row * 0.16) * cell * 0.5 * k +
+         Math.sin(t * 0.6 + row * 0.07) * cell * 0.22 * k;
+}
+
+function drawTree(t) {
+  var rowsVisible = 0;
+  if (t >= T_GROW0) {
+    rowsVisible = Math.min(TREE_ROWS, Math.floor((t - T_GROW0) / 0.11) + 1);
+  }
+
+  /* звезда */
+  if (t > 0.1) {
+    var sy = treeTop - cell;
+    var sx = cx + Math.round(swayX(TREE_ROWS + 2, t));
+    var tw = 0.7 + 0.3 * Math.sin(t * 3.2);
+    drawStar(sx, sy, cell * 0.9 * Math.min(1, (t - 0.1) / 0.35), tw);
+    var rayA = 0.5 * Math.abs(Math.sin(t * 2.2));
+    ctx.fillStyle = "rgba(255,215,94," + rayA + ")";
+    var rayL = cell * 2.4;
+    ctx.fillRect(sx - rayL, sy - cell * 0.15, rayL * 2, cell * 0.3);
+    ctx.fillRect(sx - cell * 0.15, sy - rayL, cell * 0.3, rayL * 2);
+  }
+
+  /* хвоя */
+  for (var row = 0; row < rowsVisible; row++) {
+    var w = lightRows[row];
+    var y = treeTop + row * cell;
+    var x0 = cx - (w / 2) * cell + Math.round(swayX(row, t));
+    for (var i = 0; i < w; i++) {
+      if (i === 0 || i === w - 1) { ctx.fillStyle = "#0a4526"; }
+      else if ((row + i) % 2 === 0) { ctx.fillStyle = "#0e5c34"; }
+      else { ctx.fillStyle = "#157a41"; }
+      ctx.fillRect(x0 + i * cell, y, cell + 1, cell + 1);
+    }
+  }
+
+  /* огоньки */
+  if (t > 1.7) {
+    for (var li = 0; li < lights.length; li++) {
+      var lg = lights[li];
+      if (lg.row >= rowsVisible) { continue; }
+      var onT = 1.7 + lg.row * 0.08 + (lg.i % 3) * 0.12;
+      if (t < onT) { continue; }
+      var w2 = lightRows[lg.row];
+      var px = cx - (w2 / 2) * cell + lg.i * cell + Math.round(swayX(lg.row, t));
+      var py = treeTop + lg.row * cell;
+      var colr = PAL[Math.floor(t * 2 + lg.phase) % PAL.length];
+      ctx.fillStyle = colr;
+      ctx.globalAlpha = 0.22;
+      ctx.fillRect(px - cell * 0.35, py - cell * 0.35, cell * 1.7, cell * 1.7);
+      ctx.globalAlpha = 1;
+      ctx.fillRect(px, py, cell + 1, cell + 1);
+    }
+  }
+
+  /* ствол и подарки */
+  if (rowsVisible >= TREE_ROWS) {
+    var ty = treeTop + TREE_ROWS * cell;
+    ctx.fillStyle = "#5d3a1a";
+    ctx.fillRect(cx - 1.5 * cell, ty, 3 * cell, 2 * cell + 1);
+    ctx.fillStyle = "#43290f";
+    ctx.fillRect(cx - 1.5 * cell, ty, cell, 2 * cell + 1);
+    if (cx - 16 * cell > 4) {
+      gift(cx - 16 * cell, groundY, 5, 4, "#d64545", "#ffd75e");
+      gift(cx + 16 * cell, groundY, 4, 3, "#3aa6a6", "#ffd75e");
+    }
+  }
+}
+
+function drawSnow(dt, t) {
+  ctx.fillStyle = "#eef4ff";
+  for (var i = 0; i < snow.length; i++) {
+    var f = snow[i];
+    f.y += f.v * dt;
+    f.x += Math.sin(t * 0.8 + f.ph) * f.sp * dt;
+    if (f.y > groundY + 10) { snow[i] = newFlake(false); continue; }
+    if (f.x < -8) { f.x = W + 6; } else if (f.x > W + 8) { f.x = -6; }
+    ctx.globalAlpha = 0.75;
+    ctx.fillRect(f.x, f.y, f.s, f.s);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawHearts(dt, t) {
+  for (var i = hearts.length - 1; i >= 0; i--) {
+    var h = hearts[i];
+    h.life += dt;
+    h.y -= h.vy * dt;
+    h.x += (h.vx ? h.vx * dt : 0) + Math.sin(t * h.sp + h.ph) * 22 * dt;
+    if (h.vx) {
+      h.vx *= (1 - 2.2 * dt);
+      if (Math.abs(h.vx) < 4) { h.vx = 0; }
+    }
+    if (h.life > h.max || h.y < -24) { hearts.splice(i, 1); continue; }
+    var a = Math.min(1, h.life * 2, Math.max(0, h.max - h.life));
+    drawHeart(h.x, h.y, h.k, h.c, a);
+  }
+}
+
+/* ---------- текст с эффектом печати ---------- */
+var T_GROW0 = 0.35, T_TEXT = 3.0, CHAR_DT = 0.075;
+var textDoneAt = -1;
+
+function drawText(t) {
+  if (t < T_TEXT) { return; }
+  var full = CONFIG.phrase;
+  var n = Math.min(full.length, Math.floor((t - T_TEXT) / CHAR_DT));
+  if (n < 1) { return; }
+
+  var maxW = W * 0.88;
+
+  /* если фраза не влезает крупно — делим её по запятой на две строки */
+  var px1 = Math.min(34, Math.max(18, Math.floor(H * 0.046)));
+  var parts = [full];
+  if (fitFont(full, px1, maxW).px < px1) {
+    var ci = full.indexOf(",");
+    if (ci > 0 && ci < full.length - 2) {
+      parts = [full.slice(0, ci + 1), full.slice(ci + 1).trim()];
+    }
+  }
+  var l1 = parts[0].length;
+
+  var px2 = Math.min(22, Math.max(13, Math.floor(H * 0.028)));
+  var px3 = Math.min(20, Math.max(12, Math.floor(H * 0.026)));
+  var px4 = Math.min(26, Math.max(14, Math.floor(H * 0.03)));
+
+  var f1a = fitFont(parts[0], px1, maxW);
+  var f1b = parts.length > 1 ? fitFont(parts[1], px1, maxW) : f1a;
+  px1 = Math.min(f1a.px, f1b.px);
+  var f2 = fitFont(CONFIG.sub, px2, maxW);  px2 = f2.px;
+  var f3 = fitFont(CONFIG.from, px3, maxW); px3 = f3.px;
+  var f4 = fitFont(CONFIG.year, px4, maxW); px4 = f4.px;
+
+  var t1 = groundY + Math.max(18, H * 0.035);
+  var t1b = t1 + px1 + Math.floor(px1 * 0.25);   /* вторая строка фразы */
+  var t2 = t1b + px1 + Math.max(12, H * 0.024);
+  var t3 = t2 + px2 + Math.max(10, H * 0.02);
+  var t4 = t3 + px3 + Math.max(12, H * 0.02);
+  var blockW = Math.min(W * 0.94, Math.max(f1a.w, f1b.w, f2.w, f3.w, f4.w) + 24);
+
+  /* тёмная панель-подложка: текст читается на любом фоне */
+  ctx.save();
+  ctx.fillStyle = "rgba(7,11,28,0.6)";
+  rr(cx - blockW / 2, t1 - 12, blockW, t4 + px4 - t1 + 24, 14);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(150,175,255,0.3)";
+  ctx.lineWidth = 1;
+  rr(cx - blockW / 2, t1 - 12, blockW, t4 + px4 - t1 + 24, 14);
+  ctx.stroke();
+  ctx.restore();
+
+  /* фраза — эффект печати */
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  fontPx(px1);
+  var shown = full.slice(0, n);
+  var s1 = shown.slice(0, l1);
+  var s2 = shown.slice(l1);
+  ctx.fillStyle = "rgba(4,6,16,0.9)";
+  ctx.fillText(s1, cx + 2, t1 + 2);
+  if (s2) { ctx.fillText(s2, cx + 2, t1b + 2); }
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(s1, cx, t1);
+  if (s2) { ctx.fillText(s2, cx, t1b); }
+
+  if (n < full.length) {
+    if (Math.floor(t * 3) % 2 === 0) {
+      var wl = s2 ? ctx.measureText(s2).width : ctx.measureText(s1).width;
+      var cyr = s2 ? t1b : t1;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(cx + wl / 2 + 3, cyr + 2, Math.max(6, Math.floor(px1 * 0.45)), Math.floor(px1 * 0.8));
+    }
+    ctx.restore();
+    return;
+  }
+  ctx.restore();
+  if (textDoneAt < 0) { textDoneAt = t; }
+
+  var a2 = Math.max(0, Math.min(1, (t - textDoneAt - 0.4) / 0.8));
+  if (a2 > 0) { label(CONFIG.sub, t2, px2, maxW, "#ff9ff3", a2); }
+
+  var a3 = Math.max(0, Math.min(1, (t - textDoneAt - 1.2) / 0.8));
+  if (a3 > 0) {
+    var g3 = label(CONFIG.from, t3, px3, maxW, "#ffd166", a3);
+    drawHeart(cx - g3.w / 2 - 14, t3 + px3 * 0.55, 2.6, "#ff5d8f", a3);
+    drawHeart(cx + g3.w / 2 + 14, t3 + px3 * 0.55, 2.6, "#ff5d8f", a3);
+  }
+
+  var a4 = Math.max(0, Math.min(1, (t - textDoneAt - 2.0) / 0.8));
+  if (a4 > 0) {
+    var g4 = label(CONFIG.year, t4, px4, maxW, "#a9beff", a4);
+    drawStar(cx - g4.w / 2 - 18, t4 + px4 * 0.5, 2.4, a4);
+    drawStar(cx + g4.w / 2 + 18, t4 + px4 * 0.5, 2.4, a4);
+  }
+}
+
+/* ---------- главный цикл ---------- */
+var heartTimer = 0;
+
+function frame(now) {
+  var t = now / 1000;
+  var dt = Math.min(0.05, t - (frame.last || t));
+  frame.last = t;
+
+  if (t > 2.4) {
+    heartTimer -= dt;
+    if (heartTimer <= 0) {
+      heartTimer = 0.45 + Math.random() * 0.35;
+      spawnHeart(W * (0.1 + Math.random() * 0.8), groundY + 10, false);
+    }
+  }
+
+  drawBg(t);
+  drawGround();
+  drawTree(t);
+  drawSnow(dt, t);
+  drawHearts(dt, t);
+  drawText(t);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* тап — сноп сердечек + старт музыки */
+cv.addEventListener("pointerdown", function (e) {
+  for (var i = 0; i < 12; i++) {
+    spawnHeart(e.clientX + (Math.random() - 0.5) * 40, e.clientY + (Math.random() - 0.5) * 30, true);
+  }
+  ensureAudio();
+});
+
+updSnd();
+})();
+</script>
+</body>
+</html>
